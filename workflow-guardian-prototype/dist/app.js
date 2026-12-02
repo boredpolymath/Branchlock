@@ -78,7 +78,35 @@ function registerServiceWorker(){return navigator.serviceWorker.register('./sw.j
 async function checkForUpdates(){if(!('serviceWorker' in navigator)||!cacheEnabled){toast('Enable offline application shell to check for updates.');return;}try{const registration=serviceWorkerRegistration||await registerServiceWorker();await registration.update();if(registration.waiting&&navigator.serviceWorker.controller){showUpdateAvailable();toast('A newer version is ready to install.');}else if(!registration.installing)toast('Branchlock is up to date.');}catch{toast('Could not check for updates.');}}
 function applyAvailableUpdate(){const worker=serviceWorkerRegistration?.waiting;if(!worker){checkForUpdates();return;}updateReloadRequested=true;worker.postMessage({type:'SKIP_WAITING'});}
 function updateCacheControl(){const button=$('#cacheToggle'),description=$('#cacheDescription'),updateButton=$('#checkUpdate');button.classList.toggle('on',cacheEnabled);button.setAttribute('aria-pressed',String(cacheEnabled));description.textContent=cacheEnabled?'Cache the application shell so saved reports remain readable offline.':'Offline shell caching is disabled. Saved reports remain in this browser.';updateButton.disabled=!cacheEnabled;updateButton.title=cacheEnabled?'Check for a newer app version':'Enable offline application shell to check for updates.';if(!cacheEnabled){hideUpdateAvailable();$('#updateDescription').textContent='Enable offline application shell to check for new versions.';}else if($('#updatePrompt').hidden)$('#updateDescription').textContent='Check for a newer version. When one is ready, you can restart into it.';}
-async function setOfflineCache(enabled){cacheEnabled=enabled;localStorage.setItem('wg-cache-enabled',String(enabled));updateCacheControl();if(!('serviceWorker' in navigator)){toast('Offline caching is not supported in this browser.');return;}try{if(enabled){await registerServiceWorker();toast('Offline shell caching enabled');return;}const registrations=await navigator.serviceWorker.getRegistrations();await Promise.all(registrations.map(registration=>registration.unregister()));serviceWorkerRegistration=null;if('caches' in window){const keys=await caches.keys();await Promise.all(keys.filter(key=>key.startsWith('branchlock-')).map(key=>caches.delete(key)));}toast('Offline shell caching disabled');}catch{toast(enabled?'Offline caching could not be enabled':'Offline cache cleanup could not be completed');}}
+async function setOfflineCache(enabled) {
+  cacheEnabled = enabled;
+  localStorage.setItem('wg-cache-enabled', String(enabled));
+  updateCacheControl();
+  if (!('serviceWorker' in navigator)) {
+    toast('Offline caching is not supported in this browser.');
+    return;
+  }
+  try {
+    if (enabled) {
+      await registerServiceWorker();
+      toast('Offline shell caching enabled');
+      return;
+    }
+    const scope = new URL('./', location.href).href;
+    const registration = await navigator.serviceWorker.getRegistration(scope);
+    if (registration?.scope === scope) await registration.unregister();
+    serviceWorkerRegistration = null;
+    if ('caches' in window) {
+      const prefix = 'branchlock:' + scope + ':';
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(key => key.startsWith(prefix) || /^branchlock-v\d+$/.test(key))
+        .map(key => caches.delete(key)));
+    }
+    toast('Offline shell caching disabled');
+  } catch {
+    toast(enabled ? 'Offline caching could not be enabled' : 'Offline cache cleanup could not be completed');
+  }
+}
 function updateNetworkStatus(){const online=navigator.onLine;$('#networkStatus').textContent=online?'Online':'Offline';$('#networkStatus').setAttribute('aria-label',online?'Network status: online':'Network status: offline');}
 function initializeScanner(){const isGitLab=$('#providerSelect').value==='gitlab';$('#scanStatusText').innerHTML=`<strong>Ready to scan</strong> public ${isGitLab?'GitLab CI':'GitHub Actions'} workflows directly from this browser. No credentials are requested or retained.`;}
 
