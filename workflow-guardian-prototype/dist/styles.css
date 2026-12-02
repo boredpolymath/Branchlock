@@ -55,3 +55,8 @@ html[data-theme="dark"] .score-ring:before{background:#13241c!important}html[dat
   .find-search { flex: 1 1 160px; min-width: 0; }
   .find-search input { width: 100%; min-width: 0; }
 }
+
+/* Stop vertical boundary effects while keeping normal scrolling available. */
+@media screen and (max-width: 900px), screen and (display-mode: standalone) {
+  html, body, .modal, .finding-sheet { overscroll-behavior-y: none; }
+}
