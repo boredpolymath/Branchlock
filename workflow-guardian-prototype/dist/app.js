@@ -122,6 +122,10 @@ function scanText(workflow,content){const output=[];content.split(/\r?\n/).forEa
 function scanGitLabText(content){const output=[];content.split(/\r?\n/).forEach((raw,index)=>{const line=raw.trim(),number=index+1,add=(id,severity,title,description,remediation)=>output.push({id,severity,title,workflow:'.gitlab-ci.yml',location:`line ${number}`,evidence:raw,description,remediation,confidence:'Medium'});if(/^\s*include:\s*remote:/.test(raw)||/^\s*remote:/.test(raw))add('GL-001','High','Remote CI include requires trust review','Remote included configuration can change outside this project review.','Prefer a reviewed local include or pin a trusted immutable source.');if(/\bCI_JOB_TOKEN\b.*(?:curl|wget)|(?:curl|wget).*\bCI_JOB_TOKEN\b/.test(line))add('GL-002','High','CI job token may reach an external command','Passing CI_JOB_TOKEN to an external command can disclose project access.','Avoid passing job tokens to third parties; use narrowly scoped, trusted endpoints.');if(/(?:curl|wget)\b.*\|\s*(?:ba)?sh\b/.test(line))add('GL-003','High','Downloaded content is executed by a shell','A network response is executed without a reviewed, immutable artifact.','Download a pinned artifact, verify its digest, then execute it.');const image=line.match(/^image:\s*([^\s#]+)/);if(image&&/:latest$/.test(image[1]))add('GL-004','Medium','Container image uses a mutable latest tag','Mutable image tags can change between pipeline runs.','Pin the image to a reviewed version or digest.');});return output;}
 function repositoryFor(provider,raw){const wrongHost=provider==='gitlab'?'github.com/':'gitlab.com/',normalized=raw.replace(/^https?:\/\//,'').toLowerCase(),pattern=provider==='gitlab'?/^(?:https?:\/\/)?(?:gitlab\.com\/)?([\w.-]+(?:\/[\w.-]+)+)\/?$/:/^(?:https?:\/\/)?(?:github\.com\/)?([\w.-]+)\/([\w.-]+)\/?$/;if(normalized.startsWith(wrongHost))return null;const match=raw.match(pattern);if(!match)return null;return provider==='gitlab'?match[1]:`${match[1]}/${match[2]}`;}
 function updateProviderControl(){const provider=$('#providerSelect').value,isGitLab=provider==='gitlab',input=$('#repoInput'),name=isGitLab?'GitLab':'GitHub';input.setAttribute('aria-label',`Public ${name} repository`);input.placeholder=isGitLab?'group/project or GitLab URL':'owner/repository or GitHub URL';localStorage.setItem('wg-provider',provider);}
+const MAX_WORKFLOWS = 40;
+const MAX_WORKFLOW_BYTES = 256 * 1024;
+const MAX_SCAN_BYTES = 4 * 1024 * 1024;
+const MAX_REPORT_FINDINGS = 500;
 async function startGitHub(repository){
   const meta = await github(`/repos/${repository}`);
   if (meta.private) throw new Error('Private repositories are not supported.');
@@ -130,12 +134,22 @@ async function startGitHub(repository){
   if (tree.truncated) throw new Error('GitHub returned an incomplete file list. Scan cancelled.');
   const files = tree.tree.filter(item => item.type === 'blob' && /^\.github\/workflows\/[^/]+\.ya?ml$/i.test(item.path));
   if (!files.length) throw new Error('No GitHub Actions workflow files were found.');
+  if (files.length > MAX_WORKFLOWS) throw new Error(`This scanner supports up to ${MAX_WORKFLOWS} workflow files.`);
+  if (files.some(file => file.size > MAX_WORKFLOW_BYTES)) throw new Error('A workflow exceeds the 256 KiB file limit.');
+  let decodedBytes = 0;
   const reportFindings = [], reportWorkflows = [];
   for (const file of files) {
     const blob = await github(`/repos/${repository}/git/blobs/${file.sha}`);
-    const content = new TextDecoder().decode(Uint8Array.from(atob(blob.content), char => char.charCodeAt(0)));
+    const encoded = blob.content.replace(/\s/g, '');
+    if (encoded.length > 4 * Math.ceil(MAX_WORKFLOW_BYTES / 3)) throw new Error('A workflow exceeds the 256 KiB file limit.');
+    const raw = atob(encoded);
+    if (raw.length > MAX_WORKFLOW_BYTES) throw new Error('A workflow exceeds the 256 KiB file limit.');
+    decodedBytes += raw.length;
+    if (decodedBytes > MAX_SCAN_BYTES) throw new Error('Workflows exceed the 4 MiB scan limit.');
+    const content = new TextDecoder().decode(Uint8Array.from(raw, char => char.charCodeAt(0)));
     const name = file.path.split('/').pop();
     const items = scanText(name, content);
+    if (reportFindings.length + items.length > MAX_REPORT_FINDINGS) throw new Error('This scan returned more than 500 findings.');
     reportFindings.push(...items);
     reportWorkflows.push({name,triggers:'Scanned workflow',findings:items.length,status:items.length?'Needs review':'No findings'});
   }
